@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'home.cardcopier'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'home.cardcopier'
+        minSdk 24
+        targetSdk 35
+        versionCode 3
+        versionName '1.2'
+    }
+
+    signingConfigs {
+        release {
+            // Key made for this app only; the password comes from the environment and is never stored in the project.
+            storeFile file(System.getenv('CC_KEYSTORE') ?: 'missing.p12')
+            storePassword System.getenv('CC_KEY_PASS')
+            keyAlias 'cardcopier'
+            keyPassword System.getenv('CC_KEY_PASS')
+            storeType 'pkcs12'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all {
+                // Screen previews (UiPreviewTest) run on Robolectric; it fetches its Android jars from this mirror.
+                systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+                systemProperty 'robolectric.dependency.repo.id', 'central-mirror'
+                maxHeapSize = '2g'
+            }
+        }
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
+}

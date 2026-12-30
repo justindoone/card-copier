@@ -1,0 +1,18 @@
+# Build output
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+
+# The signing key never goes in this repository. It lives in the repository's Actions secrets
+# (CC_KEYSTORE_B64, CC_KEY_PASS) and in the owner's own backup.
+*.p12
+*.jks
+*.keystore
+pass.txt
+signing/
+
+# Screen previews rendered by UiPreviewTest
+previews/

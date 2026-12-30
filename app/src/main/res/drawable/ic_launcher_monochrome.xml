@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made by tools/make_app_icon2.py -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M44.6,32 H63.4 A5.6,5.6 0 0 1 69,37.6 V70.4 A5.6,5.6 0 0 1 63.4,76 H44.6 A5.6,5.6 0 0 1 39,70.4 V37.6 A5.6,5.6 0 0 1 44.6,32 Z M52.794,49.371 A6.664,6.664 0 0 1 52.794,58.629 A1.512,1.512 0 0 1 50.618,56.529 A3.64,3.64 0 0 0 50.618,51.471 A1.512,1.512 0 0 1 52.794,49.371 Z M56.177,46.103 A11.368,11.368 0 0 1 56.177,61.897 A1.512,1.512 0 0 1 54.002,59.796 A8.344,8.344 0 0 0 54.002,48.204 A1.512,1.512 0 0 1 56.177,46.103 Z M59.561,42.835 A16.072,16.072 0 0 1 59.561,65.165 A1.512,1.512 0 0 1 57.386,63.064 A13.048,13.048 0 0 0 57.386,44.936 A1.512,1.512 0 0 1 59.561,42.835 Z"
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd" />
+</vector>

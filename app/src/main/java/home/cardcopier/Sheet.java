@@ -1,0 +1,220 @@
+package home.cardcopier;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PathMeasure;
+import android.graphics.drawable.ColorDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** A card that slides up from the bottom with a question and big buttons: the app's dialogs. */
+final class Sheet {
+    enum Style { FILLED, TONAL, PLAIN }
+
+    private final Activity activity;
+    private final Dialog dialog;
+    private final LinearLayout box;
+    private final LinearLayout buttons;
+    private final int accent;
+    private Runnable onCancel;
+    private boolean closing;
+
+    Sheet(Activity a, int accent, Stage.Badge icon, String title, String message) {
+        this.activity = a;
+        this.accent = accent;
+        dialog = new Dialog(a);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        FrameLayout root = new FrameLayout(a);
+        box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(Ui.shape(Ui.SURFACE, Ui.dp(a, 28), Ui.STROKE, Ui.dpi(a, 1)));
+        int p = Ui.dpi(a, 22);
+        box.setPadding(p, Ui.dpi(a, 22), p, Ui.dpi(a, 16));
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        int m = Ui.dpi(a, 12);
+        blp.setMargins(m, m, m, m);
+        root.addView(box, blp);
+
+        if (icon != Stage.Badge.NONE) {
+            box.addView(new BadgeIcon(a, icon, accent), new LinearLayout.LayoutParams(Ui.dpi(a, 48), Ui.dpi(a, 48)));
+        }
+        TextView t = new TextView(a);
+        t.setText(title);
+        t.setTextColor(Ui.TEXT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        t.setTypeface(Ui.bold());
+        t.setLineSpacing(0, 1.05f);
+        LinearLayout.LayoutParams tlp = lp(a, 14);
+        box.addView(t, tlp);
+        if (message != null && !message.isEmpty()) {
+            TextView mtv = new TextView(a);
+            mtv.setText(message);
+            mtv.setTextColor(Ui.TEXT_2);
+            mtv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            mtv.setLineSpacing(0, 1.18f);
+            box.addView(mtv, lp(a, 8));
+        }
+        buttons = new LinearLayout(a);
+        buttons.setOrientation(LinearLayout.VERTICAL);
+        box.addView(buttons, lp(a, 18));
+
+        dialog.setContentView(root);
+        dialog.setCanceledOnTouchOutside(true);
+        dialog.setOnCancelListener(d -> {
+            if (onCancel != null) {
+                onCancel.run();
+            }
+        });
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.6f);
+            w.setWindowAnimations(0); // the box animates itself
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+    }
+
+    private static LinearLayout.LayoutParams lp(Context c, int topDp) {
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        l.topMargin = Ui.dpi(c, topDp);
+        return l;
+    }
+
+    Sheet input(EditText e) {
+        e.setTextColor(Ui.TEXT);
+        e.setHintTextColor(Ui.TEXT_3);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        e.setBackground(Ui.shape(Ui.SURFACE_HI, Ui.dp(activity, 16), Ui.STROKE, Ui.dpi(activity, 1)));
+        int p = Ui.dpi(activity, 16);
+        e.setPadding(p, p, p, p);
+        box.addView(e, box.getChildCount() - 1, lp(activity, 16));
+        return this;
+    }
+
+    Sheet button(String label, Style style, Runnable action) {
+        Button b = new Button(activity);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        b.setTypeface(Ui.medium());
+        b.setMinHeight(Ui.dpi(activity, 54));
+        switch (style) {
+            case FILLED:
+                b.setTextColor(Ui.BG);
+                b.setBackground(Ui.pill(activity, accent, 0, 0x33000000));
+                break;
+            case TONAL:
+                b.setTextColor(Ui.TEXT);
+                b.setBackground(Ui.pill(activity, Ui.SURFACE_HI, Ui.STROKE, 0x22FFFFFF));
+                break;
+            default:
+                b.setTextColor(Ui.TEXT_2);
+                b.setBackground(Ui.pill(activity, Color.TRANSPARENT, 0, 0x22FFFFFF));
+                break;
+        }
+        Ui.pressable(b);
+        b.setOnClickListener(v -> close(action));
+        LinearLayout.LayoutParams l = lp(activity, buttons.getChildCount() == 0 ? 0 : 8);
+        buttons.addView(b, l);
+        return this;
+    }
+
+    /** Runs when the sheet is dismissed without a button (back, or a tap outside). */
+    Sheet onCancel(Runnable r) {
+        onCancel = r;
+        return this;
+    }
+
+    void show() {
+        dialog.show();
+        if (!Ui.animationsOn()) {
+            return;
+        }
+        box.setAlpha(0f);
+        box.setTranslationY(Ui.dp(activity, 90));
+        box.animate().alpha(1f).translationY(0f).setDuration(380).setInterpolator(Ui.EASE_OUT).start();
+    }
+
+    /** Closes at once, running nothing (the app is being left). */
+    void dismissQuietly() {
+        closing = true;
+        onCancel = null;
+        try {
+            dialog.dismiss(); // dismiss, unlike cancel, doesn't run the cancel listener
+        } catch (RuntimeException ignored) {
+            // activity already gone
+        }
+    }
+
+    private void close(Runnable then) {
+        if (closing) {
+            return;
+        }
+        closing = true;
+        Runnable finish = () -> {
+            try {
+                dialog.dismiss();
+            } catch (RuntimeException ignored) {
+                // activity already gone
+            }
+            if (then != null) {
+                then.run();
+            }
+        };
+        if (!Ui.animationsOn()) {
+            finish.run();
+            return;
+        }
+        box.animate().alpha(0f).translationY(Ui.dp(activity, 60)).setDuration(170).setInterpolator(Ui.EASE)
+                .withEndAction(finish).start();
+    }
+
+    /** The round icon at the top of a sheet. */
+    private static final class BadgeIcon extends View {
+        private final Stage.Badge badge;
+        private final int color;
+        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final Path seg = new Path();
+        private final PathMeasure measure = new PathMeasure();
+
+        BadgeIcon(Context c, Stage.Badge badge, int color) {
+            super(c);
+            this.badge = badge;
+            this.color = color;
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTypeface(Ui.bold());
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float r = Math.min(getWidth(), getHeight()) / 2f;
+            Stage.drawBadge(c, badge, r, r, r, color, 1f, ink, stroke, text, path, seg, measure);
+        }
+    }
+}
