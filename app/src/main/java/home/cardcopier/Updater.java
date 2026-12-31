@@ -53,6 +53,11 @@ final class Updater {
     private static final long CHECK_EVERY_MS = 60 * 60 * 1000L;
     private static final String TAG = "CardCopier";
     private static final int MAX_INFO = 64 * 1024;
+    /**
+     * How Android's check of an app's developer went, in its answer about an install since Android 16 QPR2: 0 when it
+     * couldn't finish, 1 when it needed the internet, 2 when it blocked the developer.
+     */
+    private static final String DEVELOPER_CHECK = "android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON";
     /** Getting the signing certificate needs both flags on Android 9, which ignores the newer one for a file. */
     @SuppressWarnings("deprecation")
     private static final int SIGNERS = Build.VERSION.SDK_INT >= 28
@@ -62,6 +67,14 @@ final class Updater {
 
     /** How the last thing went, when it's worth telling. */
     enum Said { NOTHING, UP_TO_DATE, NO_CONNECTION, UNCLEAR, REFUSED, NOT_INSTALLED }
+
+    /** What kept a new version out when the phone itself turned it down. */
+    enum Block {
+        /** Android said why: the app's developer isn't registered with Google. */
+        DEVELOPER,
+        /** The phone's app check said no. That can be the same thing: older versions of Android don't pass on why. */
+        APP_CHECK
+    }
 
     /** The part of the screen that shows updates. */
     interface Screen {
@@ -101,6 +114,8 @@ final class Updater {
     private boolean quiet;
     /** Android's own question has been opened for this install. */
     private boolean questionOpened;
+    /** The phone has just blocked an update someone asked for, and they haven't been told what to do yet. */
+    private boolean tellBlocked;
     /** The install that's under way: answers about any other one are old news. */
     private volatile int session = -1;
 
@@ -185,6 +200,19 @@ final class Updater {
     /** Why Android didn't install it, in words. */
     String problem() {
         return problem;
+    }
+
+    /** What kept the waiting version out when it was last tried, if that was the phone itself. Otherwise null. */
+    Block blocked() {
+        return ready != null && prefs.getLong("blocked version", 0) == ready.versionCode
+                ? Block.valueOf(prefs.getString("blocked", Block.APP_CHECK.name())) : null;
+    }
+
+    /** True once after the phone blocked an update that someone asked for, when they're looking at the app again. */
+    boolean takeBlocked() {
+        boolean tell = tellBlocked && screen != null;
+        tellBlocked &= !tell;
+        return tell;
     }
 
     /** What's new in the version that's on the phone, once GitHub has said. */
@@ -486,13 +514,20 @@ final class Updater {
         if (status == PackageInstaller.STATUS_SUCCESS) {
             return;
         }
-        Log.i(TAG, "Android's answer about an install: " + status + " "
-                + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
-        if (i.getIntExtra("session", -2) != session) {
+        String message = String.valueOf(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+        int developer = i.getIntExtra(DEVELOPER_CHECK, -1);
+        Log.i(TAG, "Android's answer about an install: " + status + " " + message + ", developer check " + developer);
+        Block by = developer == 2 ? Block.DEVELOPER
+                : developer < 0 && message.contains("INSTALL_FAILED_VERIFICATION_FAILURE") ? Block.APP_CHECK : null;
+        if (i.getIntExtra("session", -2) != session) { // about an earlier try
             if (doing != Doing.INSTALLING) {
                 needsAPerson(); // the app was closed while it waited: don't try the same thing again by itself
+                if (by != null) {
+                    remember(by);
+                }
+                changed();
             }
-            return; // about an earlier try
+            return;
         }
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent question = i.getParcelableExtra(Intent.EXTRA_INTENT);
@@ -506,6 +541,15 @@ final class Updater {
                 stopInstalling();
                 work(() -> forgetSessions(app.getPackageManager().getPackageInstaller()));
             }
+        } else if (by != null) {
+            tellBlocked = !quiet;
+            remember(by);
+            needsAPerson();
+            stopInstalling();
+        } else if (developer == 1) {
+            failed("Android has to check it first, and that needs the internet");
+        } else if (developer == 0 || message.contains("INSTALL_FAILED_VERIFICATION_TIMEOUT")) {
+            failed("Android couldn't finish checking it, so try again later");
         } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED && questionOpened) {
             stopInstalling(); // someone said no to Android's question
         } else {
@@ -532,8 +576,16 @@ final class Updater {
     private void failed(String why) {
         said = Said.NOT_INSTALLED;
         problem = why;
+        prefs.edit().remove("blocked version").apply(); // it's something else this time
         needsAPerson();
         stopInstalling();
+    }
+
+    /** Kept until the version is in: the way past Android's block takes a day, and the app won't stay open for that. */
+    private void remember(Block by) {
+        if (ready != null) {
+            prefs.edit().putString("blocked", by.name()).putLong("blocked version", ready.versionCode).apply();
+        }
     }
 
     private void needsAPerson() {

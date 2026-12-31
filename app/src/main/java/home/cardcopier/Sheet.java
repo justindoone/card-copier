@@ -19,6 +19,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 /** A card that slides up from the bottom with a question and big buttons: the app's dialogs. */
@@ -28,6 +29,8 @@ final class Sheet {
     private final Activity activity;
     private final Dialog dialog;
     private final LinearLayout box;
+    /** Everything above the buttons. It scrolls when it doesn't fit, so the buttons can always be reached. */
+    private final LinearLayout words;
     private final LinearLayout buttons;
     private final int accent;
     private Runnable onCancel;
@@ -51,8 +54,19 @@ final class Sheet {
         blp.setMargins(m, m, m, m);
         root.addView(box, blp);
 
+        words = new LinearLayout(a);
+        words.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll = new ScrollView(a);
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setVerticalFadingEdgeEnabled(true); // so it shows when there's more
+        scroll.setFadingEdgeLength(Ui.dpi(a, 28));
+        scroll.addView(words);
+        // With a weight, this is what gives way when the sheet would be taller than the screen.
+        box.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         if (icon != Stage.Badge.NONE) {
-            box.addView(new BadgeIcon(a, icon, accent), new LinearLayout.LayoutParams(Ui.dpi(a, 48), Ui.dpi(a, 48)));
+            words.addView(new BadgeIcon(a, icon, accent), new LinearLayout.LayoutParams(Ui.dpi(a, 48), Ui.dpi(a, 48)));
         }
         TextView t = new TextView(a);
         t.setText(title);
@@ -61,14 +75,9 @@ final class Sheet {
         t.setTypeface(Ui.bold());
         t.setLineSpacing(0, 1.05f);
         LinearLayout.LayoutParams tlp = lp(a, 14);
-        box.addView(t, tlp);
+        words.addView(t, tlp);
         if (message != null && !message.isEmpty()) {
-            TextView mtv = new TextView(a);
-            mtv.setText(message);
-            mtv.setTextColor(Ui.TEXT_2);
-            mtv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            mtv.setLineSpacing(0, 1.18f);
-            box.addView(mtv, lp(a, 8));
+            words.addView(line(message, 16, Ui.TEXT_2), lp(a, 8));
         }
         buttons = new LinearLayout(a);
         buttons.setOrientation(LinearLayout.VERTICAL);
@@ -100,6 +109,44 @@ final class Sheet {
         return l;
     }
 
+    private TextView line(String text, float sp, int color) {
+        TextView t = new TextView(activity);
+        t.setText(text);
+        t.setTextColor(color);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setLineSpacing(0, 1.18f);
+        return t;
+    }
+
+    /** Numbered steps under the message. */
+    Sheet steps(String... steps) {
+        for (int i = 0; i < steps.length; i++) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            TextView number = line(String.valueOf(i + 1), 14, accent);
+            number.setTypeface(Ui.bold());
+            number.setGravity(Gravity.CENTER);
+            number.setIncludeFontPadding(false);
+            number.setMinWidth(Ui.dpi(activity, 26));
+            number.setMinHeight(Ui.dpi(activity, 26));
+            number.setBackground(Ui.shape(Ui.alpha(accent, 0.16f), Ui.dp(activity, 13), 0, 0));
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            nlp.rightMargin = Ui.dpi(activity, 12);
+            row.addView(number, nlp);
+            row.addView(line(steps[i], 16, Ui.TEXT), new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            words.addView(row, lp(activity, i == 0 ? 16 : 12));
+        }
+        return this;
+    }
+
+    /** A quieter line at the end. */
+    Sheet note(String text) {
+        words.addView(line(text, 14, Ui.TEXT_3), lp(activity, 12));
+        return this;
+    }
+
     Sheet input(EditText e) {
         e.setTextColor(Ui.TEXT);
         e.setHintTextColor(Ui.TEXT_3);
@@ -107,7 +154,7 @@ final class Sheet {
         e.setBackground(Ui.shape(Ui.SURFACE_HI, Ui.dp(activity, 16), Ui.STROKE, Ui.dpi(activity, 1)));
         int p = Ui.dpi(activity, 16);
         e.setPadding(p, p, p, p);
-        box.addView(e, box.getChildCount() - 1, lp(activity, 16));
+        words.addView(e, lp(activity, 16));
         return this;
     }
 

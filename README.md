@@ -27,7 +27,7 @@ original card to a different playlist.
 
 1. On the phone, open the [latest release](../../releases/latest), download the `CardCopier` APK, and open it. Android
    may ask you to let your browser install apps. If an earlier version is already on the phone, it's updated in place
-   and keeps your saved cards.
+   and keeps your saved cards. If Android won't install it, see [If Android blocks it](#if-android-blocks-it).
 2. Open Card Copier. It asks once to be allowed to install its own updates: press **Turn on updates**, turn on
    **Allow from this source**, and go back.
 
@@ -43,6 +43,23 @@ Card Copier keeps itself up to date from this repository's [releases](../../rele
 - It only installs a download that has the size and checksum listed in the release, that Android confirms is signed
   with the same key as the installed app, and that has a higher version code.
 - It sends nothing about the phone or the cards.
+
+### If Android blocks it
+
+Card Copier isn't registered with Google, and from 2027 on Android will start to
+[block](https://developer.android.com/developer-verification/guides/faq) installs and updates of apps that aren't. The
+version already on the phone keeps working, and one phone setting lets new ones in. Card Copier shows these steps when
+an update is blocked:
+
+1. Turn on the phone's developer options: in **Settings → About phone**, tap **Build number** seven times. On a Samsung
+   it's under **Software information**.
+2. In **Settings → System → Developer options**, turn on **Allow apps from unverified developers** and follow the
+   steps. Android makes you wait 24 hours.
+3. Press **Update now** in Card Copier, or open the APK again if it isn't on the phone yet. Android still warns you:
+   press **Install anyway** or **Update anyway**.
+
+The setting is for every app, so only do that for ones you trust. If the steps look different on your phone, follow
+[Google's own](https://support.google.com/android/answer/17588095).
 
 ## Making a new release
 

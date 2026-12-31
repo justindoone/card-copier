@@ -1,5 +1,11 @@
 # Changes
 
+## 1.4 (2026-12-31)
+
+- If your phone ever blocks an update, Card Copier now shows you what to do. Android is starting to block apps that
+  aren't registered with Google, and Card Copier isn't.
+- If an update doesn't go in after all, Card Copier asks for your card again instead of still saying it's updating.
+
 ## 1.3 (2026-12-30)
 
 - Card Copier now keeps itself up to date. When you open it, it looks for a new version, and on Android 12 or newer

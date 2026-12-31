@@ -92,6 +92,10 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
     /** The app has opened a screen that leads straight back to it, so it isn't really being left. */
     private boolean backSoon;
     private boolean refusalLogged;
+    /** The message to someone whose card was turned away during an update (what {@link #show} returned), or 0. */
+    private volatile int turnedAway;
+    /** Gone to turn on the phone's developer options, which is only the first step of {@link #howToAllow}. */
+    private boolean moreSteps;
 
     // ---- views
     private Stage stage;
@@ -125,6 +129,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
     private TextView updateNotes;
     private Button updateButton;
     private Button allowUpdatesButton;
+    private Button howToAllowButton;
 
     /** The app's lists, as the copy logic sees them. */
     private final Copier.Cards cards = new Copier.Cards() {
@@ -210,6 +215,12 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         }
         updater.check(false);
         updatesChanged();
+        if (moreSteps) {
+            moreSteps = false;
+            if (updater.blocked() != null && developerOptionsOn()) {
+                howToAllow();
+            }
+        }
         if (updater.shouldIntroduce()) {
             stage.postDelayed(() -> {
                 boolean busy = openSheet != null && openSheet.isOpen();
@@ -305,14 +316,25 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
     /** Everything a tap does once the card is open. Package-private so the screen previews can tap fake cards. */
     void tap(TagIo io) {
         if (!updater.cardStarts()) { // installing a new version closes the app, maybe halfway through a card
-            show(Stage.Scene.NOTE, "Card Copier is updating", "This card wasn't touched. The app closes in a moment: "
-                    + "open it again, then tap the card.", Kind.INFO);
+            turnedAway = show(Stage.Scene.NOTE, "Card Copier is updating", "This card wasn't touched. The app closes in "
+                    + "a moment: open it again, then tap the card.", Kind.INFO);
+            runOnUiThread(this::updateOver); // it may have ended just now
             return;
         }
         try {
             use(io);
         } finally {
             updater.cardDone();
+        }
+    }
+
+    /** An update that turned a card away has ended without closing the app: ask for the card again. */
+    private void updateOver() {
+        if (turnedAway != 0 && updater.doing() != Updater.Doing.INSTALLING) {
+            if (seq.get() == turnedAway) {
+                showPrompt();
+            }
+            turnedAway = 0;
         }
     }
 
@@ -1430,7 +1452,8 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
             updateBarText.setText("Card Copier closes when it's done. Then open it again.");
         } else if (ready != null) {
             updateBarTitle.setText("Version " + ready.versionName + " is ready");
-            updateBarText.setText(updater.installsItself() ? "It installs itself once you leave the app."
+            updateBarText.setText(updater.blocked() != null ? "Your phone blocked it. Tap for help."
+                    : updater.installsItself() ? "It installs itself once you leave the app."
                     : "It only takes a few seconds.");
         }
         updateBarButton.setVisibility(installing ? View.GONE : View.VISIBLE);
@@ -1441,6 +1464,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         updateButton.setEnabled(doing == Updater.Doing.NOTHING);
         updateButton.setAlpha(doing == Updater.Doing.NOTHING ? 1f : 0.5f);
         Ui.reveal(allowUpdatesButton, !updater.allowed());
+        Ui.reveal(howToAllowButton, updater.blocked() != null);
         List<String> notes = updater.notes();
         updateNotes.setText("New in " + versionName() + "\n" + bullets(notes));
         Ui.reveal(updateNotes, !notes.isEmpty());
@@ -1448,6 +1472,10 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         if (updater.said() == Updater.Said.REFUSED && !refusalLogged) {
             refusalLogged = true;
             log(Kind.BAD, "Refused version " + updater.about() + " of Card Copier: see Updates");
+        }
+        updateOver();
+        if (updater.takeBlocked()) {
+            howToAllow();
         }
     }
 
@@ -1480,6 +1508,9 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
             default:
                 break;
         }
+        if (updater.blocked() != null) {
+            return "Your phone blocked version " + updater.ready().versionName + ". The version you have keeps working.";
+        }
         if (updater.ready() != null) {
             return "Version " + updater.ready().versionName + " is ready." + (updater.installsItself()
                     ? " It installs itself once you leave the app." : "");
@@ -1508,6 +1539,10 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
     private void showWaitingVersion() {
         Release ready = updater.ready();
         if (ready == null || updater.doing() != Updater.Doing.NOTHING) {
+            return;
+        }
+        if (updater.blocked() != null) {
+            howToAllow();
             return;
         }
         updateSheet = new Sheet(this, Ui.BLUE, Stage.Badge.DOWN, "New in version " + ready.versionName,
@@ -1547,6 +1582,71 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
             backSoon = false;
             updater.backFromAllowing(); // this phone has no such screen
         }
+    }
+
+    // ---- when the phone blocks a new version
+
+    private static final String GOOGLES_STEPS = "https://support.google.com/android/answer/17588095";
+
+    /**
+     * The phone blocked a new version. Android does that to apps whose developer isn't registered with Google, and has
+     * one setting that allows them. Only a person can change it, so this says how and opens the right screen. Android
+     * also says there's a problem with the app file, whatever the reason was, so this says there isn't.
+     */
+    private void howToAllow() {
+        boolean sure = updater.blocked() == Updater.Block.DEVELOPER;
+        boolean on = developerOptionsOn();
+        String allow = "In Developer options, turn on “Allow apps from unverified developers” and follow the steps. "
+                + "Android makes you wait 24 hours.";
+        String update = "Then come back here and tap Update now. Android still warns you: tap Install anyway or Update "
+                + "anyway.";
+        updateSheet = new Sheet(this, Ui.AMBER, Stage.Badge.BANG,
+                sure ? "Android blocked the update" : "Your phone blocked the update",
+                sure ? "Card Copier isn't registered with Google, and Android now blocks apps that aren't. Nothing is "
+                        + "wrong with the file, and the version you have keeps working. One phone setting lets new ones "
+                        + "in:"
+                        : "Did the message say the developer isn't verified? Then one phone setting lets it in:");
+        if (on) {
+            updateSheet.steps(allow, update);
+        } else {
+            updateSheet.steps("In About phone, tap Build number 7 times. On a Samsung it's under Software information.",
+                    allow, update);
+        }
+        if (!sure) {
+            updateSheet.note("If it gave another reason, leave it: the version you have keeps working.");
+        }
+        updateSheet.note("The setting is for every app, so only do that for ones you trust.")
+                .button(on ? "Open Developer options" : "Open About phone", Sheet.Style.FILLED, () -> {
+                    moreSteps = !on;
+                    openPhoneSettings(on ? Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+                            : Settings.ACTION_DEVICE_INFO_SETTINGS);
+                })
+                .button("See Google's own steps", Sheet.Style.TONAL, () -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(GOOGLES_STEPS)));
+                    } catch (ActivityNotFoundException ignored) {
+                        // no browser on this phone
+                    }
+                })
+                .button("Not now", Sheet.Style.PLAIN, null);
+        sheet(updateSheet);
+    }
+
+    private boolean developerOptionsOn() {
+        return Settings.Global.getInt(getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1;
+    }
+
+    private void openPhoneSettings(String screen) {
+        backSoon = true;
+        for (String s : new String[]{screen, Settings.ACTION_SETTINGS}) {
+            try {
+                startActivity(new Intent(s));
+                return;
+            } catch (ActivityNotFoundException | SecurityException e) {
+                // this phone has no such screen: open its settings instead
+            }
+        }
+        backSoon = false;
     }
 
     @Override
@@ -1908,6 +2008,10 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback,
         allowUpdatesButton.setOnClickListener(v -> askToAllowUpdates(false));
         allowUpdatesButton.setVisibility(View.GONE);
         card.addView(allowUpdatesButton, wide(10));
+        howToAllowButton = pillButton("How to allow it…", Ui.alpha(Ui.AMBER, 0.12f), Ui.alpha(Ui.AMBER, 0.45f), Ui.TEXT);
+        howToAllowButton.setOnClickListener(v -> howToAllow());
+        howToAllowButton.setVisibility(View.GONE);
+        card.addView(howToAllowButton, wide(10));
         return card;
     }
 

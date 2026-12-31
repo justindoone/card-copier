@@ -1,15 +1,20 @@
 package home.cardcopier;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.app.Application;
 import android.app.Dialog;
+import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.nfc.NfcAdapter;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ScrollView;
@@ -174,6 +179,22 @@ public class UiPreviewTest {
     }
 
     @Test
+    public void namingAPlaylist() throws IOException {
+        nfc(true);
+        RuntimeEnvironment.getApplication().getSharedPreferences("cardcopier", android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit();
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = c.get();
+        idle(1200);
+        a.tap(CopierTest.yotoCard(CopierTest.FLUTE, 1));
+        idle(1900);
+        click(a.getWindow().getDecorView(), "Name this playlist");
+        idle(700);
+        shot(a, "18-sheet-name-the-playlist");
+        c.pause().stop().destroy();
+    }
+
+    @Test
     public void nfcOff() throws IOException {
         nfc(false);
         ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
@@ -185,9 +206,10 @@ public class UiPreviewTest {
     @Test
     public void updates() throws Exception {
         nfc(true);
-        android.app.Application app = RuntimeEnvironment.getApplication();
+        Application app = RuntimeEnvironment.getApplication();
         UpdaterTest.installed(4);
         shadowOf(app.getPackageManager()).setCanRequestPackageInstalls(false);
+        app.getPackageManager().getPackageInstaller(); // see UpdaterTest.setUp
         UpdaterTest.FakeGitHub github = new UpdaterTest.FakeGitHub();
         Updater.instance = new Updater(app, github.releases());
         github.publish(4, "1.3", new byte[]{1});
@@ -216,8 +238,69 @@ public class UiPreviewTest {
         a.tap(blank);
         idle(700);
         shot(a, "25-card-tapped-while-updating");
+
+        // The phone blocks it.
+        blocked(UpdaterTest.blocked(session(app), 2));
+        shot(a, "26-sheet-android-blocked-it");
+        click(sheet().getWindow().getDecorView(), "Not now");
+        idle(900);
+        shot(a, "27-blocked");
+        whole(a, "27b-blocked-whole-page");
+        Settings.Global.putInt(app.getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1);
+        click(a.getWindow().getDecorView(), "How to allow it…");
+        idle(700);
+        shot(a, "28-sheet-blocked-developer-options-on");
+        click(sheet().getWindow().getDecorView(), "Not now");
+        idle(300);
+        Settings.Global.putInt(app.getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0);
+        click(a.getWindow().getDecorView(), "Update now");
+        UpdaterTest.settle(Updater.instance);
+        blocked(UpdaterTest.refusedByCheck(session(app), "FAILURE"));
+        shot(a, "29-sheet-blocked-older-phone");
         c.pause().stop().destroy();
         github.stop();
+    }
+
+    /** On a small phone with the largest text: the longest sheet has to scroll, with its buttons still in reach. */
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 1.5f)
+    public void blockedOnASmallPhoneWithLargeText() throws Exception {
+        nfc(true);
+        Application app = RuntimeEnvironment.getApplication();
+        UpdaterTest.installed(4);
+        shadowOf(app.getPackageManager()).setCanRequestPackageInstalls(true);
+        app.getPackageManager().getPackageInstaller(); // see UpdaterTest.setUp
+        UpdaterTest.FakeGitHub github = new UpdaterTest.FakeGitHub();
+        Updater.instance = new Updater(app, github.releases());
+        UpdaterTest.publish(github, 5, "1.4", UpdaterTest.app(UpdaterTest.APP, 5, UpdaterTest.OUR_KEY));
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = c.get();
+        UpdaterTest.settle(Updater.instance);
+        idle(900);
+        click(a.getWindow().getDecorView(), "Update now");
+        UpdaterTest.settle(Updater.instance);
+        blocked(UpdaterTest.refusedByCheck(session(app), "FAILURE"));
+        shot(a, "30-sheet-blocked-small-phone-large-text");
+        View root = sheet().getWindow().getDecorView();
+        View last = find(root, "Not now");
+        int[] at = new int[2];
+        last.getLocationInWindow(at);
+        assertTrue("the last button is on the screen", at[1] + last.getHeight() <= root.getHeight());
+        assertTrue("and not squeezed", last.getHeight() >= Ui.dpi(a, 48));
+        ScrollView words = findScroll(root);
+        assertTrue("the words scroll", words.canScrollVertically(1));
+        c.pause().stop().destroy();
+        github.stop();
+    }
+
+    private static void blocked(Intent answer) {
+        Updater.instance.answer(answer);
+        idle(900);
+    }
+
+    private static int session(Application app) {
+        return app.getPackageManager().getPackageInstaller().getMySessions().stream()
+                .mapToInt(PackageInstaller.SessionInfo::getSessionId).max().orElse(-1);
     }
 
     // ------------------------------------------------------------------ helpers

@@ -491,6 +491,126 @@ public class UpdaterTest {
         updater.cardDone();
     }
 
+    // ================================================================== when the phone itself blocks it
+
+    @Test
+    public void aBlockedDeveloperIsToldApartFromSomeoneSayingNo() throws Exception {
+        ready();
+        updater.installNow();
+        waitForInstall();
+        // Android 16 QPR2: its own message first, and the reason once that has been closed.
+        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, new Intent("message"));
+        assertNull(updater.blocked());
+        answer(blocked(lastSession(), 2));
+        assertEquals(Updater.Block.DEVELOPER, updater.blocked());
+        assertEquals(Updater.Doing.NOTHING, updater.doing());
+        assertEquals(Updater.Said.NOTHING, updater.said());
+        assertTrue("cards can be used again", updater.cardStarts());
+        updater.cardDone();
+        assertTrue(updater.takeBlocked());
+        assertFalse("only once", updater.takeBlocked());
+
+        // The setting takes a day, so it's still known after the app was closed.
+        updater = start();
+        updater.opened(screen);
+        assertEquals(Updater.Block.DEVELOPER, updater.blocked());
+        assertFalse(updater.takeBlocked());
+        assertFalse(updater.installsItself());
+        updater.closed(false);
+        settle();
+        assertEquals("doesn't keep trying by itself", 1, installs());
+        updater.opened(screen);
+        updater.installNow();
+        waitForInstall(2);
+    }
+
+    @Test
+    public void onOlderPhonesTheAppChecksNoIsRecognised() throws Exception {
+        ready();
+        updater.installNow();
+        waitForInstall();
+        answer(PackageInstaller.STATUS_PENDING_USER_ACTION, new Intent("question"));
+        answer(refusedByCheck(lastSession(), "FAILURE: Install not allowed"));
+        assertEquals(Updater.Block.APP_CHECK, updater.blocked());
+        assertTrue(updater.takeBlocked());
+    }
+
+    @Test
+    public void aBlockWhileAwayIsRememberedWithoutPoppingUp() throws Exception {
+        ready();
+        updater.closed(false);
+        waitForInstall();
+        answer(refusedByCheck(lastSession(), "FAILURE"));
+        updater.opened(screen);
+        assertEquals(Updater.Block.APP_CHECK, updater.blocked());
+        assertFalse(updater.takeBlocked());
+        assertFalse(updater.installsItself());
+    }
+
+    @Test
+    public void aBlockThatComesAfterTheAppWasClosedIsRemembered() throws Exception {
+        ready();
+        updater.closed(false);
+        waitForInstall();
+        updater = start(); // Android closed the app while it waited, and starts it again to answer
+        answer(refusedByCheck(lastSession(), "FAILURE"));
+        assertEquals(Updater.Block.APP_CHECK, updater.blocked());
+        assertFalse(updater.installsItself());
+    }
+
+    @Test
+    public void whatToDoWaitsUntilTheAppIsInFront() throws Exception {
+        ready();
+        updater.installNow();
+        waitForInstall();
+        updater.closed(true); // Android's message covers the app
+        answer(blocked(lastSession(), 2));
+        assertFalse(updater.takeBlocked());
+        updater.opened(screen);
+        assertTrue(updater.takeBlocked());
+    }
+
+    @Test
+    public void aCheckThatCouldntFinishIsNotABlock() throws Exception {
+        ready();
+        updater.installNow();
+        waitForInstall();
+        answer(blocked(lastSession(), 2));
+        assertNotNull(updater.blocked());
+        updater.installNow();
+        waitForInstall(2);
+        answer(blocked(lastSession(), 1));
+        assertNull("it's something else now", updater.blocked());
+        assertEquals(Updater.Said.NOT_INSTALLED, updater.said());
+        assertTrue(updater.problem(), updater.problem().contains("internet"));
+        updater.installNow();
+        waitForInstall(3);
+        answer(blocked(lastSession(), 0));
+        assertNull(updater.blocked());
+        assertTrue(updater.problem(), updater.problem().contains("later"));
+        updater.installNow();
+        waitForInstall(4);
+        answer(refusedByCheck(lastSession(), "TIMEOUT"));
+        assertNull(updater.blocked());
+        assertTrue(updater.problem(), updater.problem().contains("later"));
+    }
+
+    @Test
+    public void aNewerVersionGetsItsOwnTry() throws Exception {
+        ready();
+        updater.installNow();
+        waitForInstall();
+        answer(blocked(lastSession(), 2));
+        publish(3, "3", app(APP, 3, OUR_KEY));
+        updater.check(true);
+        settle();
+        assertEquals("3", updater.ready().versionName);
+        assertNull(updater.blocked());
+        assertTrue(updater.installsItself());
+    }
+
+    // ================================================================== answers that don't come, or come late
+
     @Test
     public void anAnswerAboutAnEarlierTryIsIgnored() throws Exception {
         ready();
@@ -641,6 +761,24 @@ public class UpdaterTest {
         updater.answer(new Intent().putExtra(PackageInstaller.EXTRA_STATUS, status).putExtra("session", lastSession())
                 .putExtra(Intent.EXTRA_INTENT, question));
         settle();
+    }
+
+    private void answer(Intent i) {
+        updater.answer(i);
+        settle();
+    }
+
+    /** The answer when Android's own check of the developer didn't work out (Android 16 QPR2 and newer). */
+    static Intent blocked(int session, int why) {
+        return refusedByCheck(session, "FAILURE: User denied proceeding with the pending verification.")
+                .putExtra("android.content.pm.extra.DEVELOPER_VERIFICATION_FAILURE_REASON", why);
+    }
+
+    /** The answer when the phone's app check said no. */
+    static Intent refusedByCheck(int session, String how) {
+        return new Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
+                .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "INSTALL_FAILED_VERIFICATION_" + how)
+                .putExtra("session", session);
     }
 
     private int seen;
