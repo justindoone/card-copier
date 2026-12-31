@@ -30,7 +30,7 @@ import java.util.Random;
  */
 final class Stage extends View {
 
-    enum Badge { NONE, CHECK, SHIELD, CROSS, BANG, QUESTION, INFO }
+    enum Badge { NONE, CHECK, SHIELD, CROSS, BANG, QUESTION, INFO, DOWN }
 
     enum Scene {
         /** Waiting for the source card. */
@@ -656,6 +656,12 @@ final class Stage extends View {
             case INFO:
                 c.drawCircle(x, y - r * 0.4f, r * 0.1f, ink);
                 c.drawLine(x, y - r * 0.1f, x, y + r * 0.42f, stroke);
+                break;
+            case DOWN: // a new version: an arrow into a tray
+                c.drawLine(x, y - r * 0.46f, x, y + r * 0.14f, stroke);
+                c.drawLine(x - r * 0.25f, y - r * 0.1f, x, y + r * 0.15f, stroke);
+                c.drawLine(x + r * 0.25f, y - r * 0.1f, x, y + r * 0.15f, stroke);
+                c.drawLine(x - r * 0.36f, y + r * 0.46f, x + r * 0.36f, y + r * 0.46f, stroke);
                 break;
             case QUESTION: {
                 text.setColor(white);

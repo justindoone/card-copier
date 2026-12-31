@@ -12,6 +12,7 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
 import android.os.Build;
@@ -50,7 +51,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * One screen: "Copy a card" (tap the source, then the destination) and "Check a card" (read only).
  * The source link is held in memory only and forgotten whenever the app is left.
  */
-public class MainActivity extends Activity implements NfcAdapter.ReaderCallback {
+public class MainActivity extends Activity implements NfcAdapter.ReaderCallback, Updater.Screen {
 
     private enum Mode { SOURCE, DESTINATION, CHECK }
 
@@ -85,6 +86,12 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     private Chime chime;
     private Sheet openSheet;
     private boolean watchingNfc;
+    private Updater updater;
+    /** A sheet about updates. Nobody has to answer it, so a tapped card closes it. */
+    private Sheet updateSheet;
+    /** The app has opened a screen that leads straight back to it, so it isn't really being left. */
+    private boolean backSoon;
+    private boolean refusalLogged;
 
     // ---- views
     private Stage stage;
@@ -110,6 +117,14 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     private String detailsFor;
     private LinearLayout recentList;
     private TextView recentEmpty;
+    private LinearLayout updateBar;
+    private TextView updateBarTitle;
+    private TextView updateBarText;
+    private Button updateBarButton;
+    private TextView updateStatus;
+    private TextView updateNotes;
+    private Button updateButton;
+    private Button allowUpdatesButton;
 
     /** The app's lists, as the copy logic sees them. */
     private final Copier.Cards cards = new Copier.Cards() {
@@ -149,8 +164,25 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         super.onCreate(saved);
         prefs = getSharedPreferences("cardcopier", MODE_PRIVATE);
         chime = new Chime();
+        updater = Updater.get(this);
         setUpWindow();
         buildUi();
+        updatesChanged();
+        if (updater.takeNews()) {
+            log(Kind.GOOD, "Updated to version " + versionName());
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        updater.opened(this);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        updater.closed(backSoon || isChangingConfigurations()); // a new version may go in now
     }
 
     @Override
@@ -170,6 +202,25 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         }
         watchingNfc = true;
         refreshNfc();
+
+        backSoon = false;
+        updater.inFront();
+        if (updater.backFromAllowing()) {
+            log(Kind.GOOD, "Updates are on");
+        }
+        updater.check(false);
+        updatesChanged();
+        if (updater.shouldIntroduce()) {
+            stage.postDelayed(() -> {
+                boolean busy = openSheet != null && openSheet.isOpen();
+                synchronized (lock) {
+                    busy |= source != null;
+                }
+                if (watchingNfc && !busy && updater.shouldIntroduce()) {
+                    askToAllowUpdates(false);
+                }
+            }, 900);
+        }
     }
 
     private void refreshNfc() {
@@ -253,8 +304,25 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
 
     /** Everything a tap does once the card is open. Package-private so the screen previews can tap fake cards. */
     void tap(TagIo io) {
+        if (!updater.cardStarts()) { // installing a new version closes the app, maybe halfway through a card
+            show(Stage.Scene.NOTE, "Card Copier is updating", "This card wasn't touched. The app closes in a moment: "
+                    + "open it again, then tap the card.", Kind.INFO);
+            return;
+        }
+        try {
+            use(io);
+        } finally {
+            updater.cardDone();
+        }
+    }
+
+    private void use(TagIo io) {
         seq.incrementAndGet();
         runOnUiThread(() -> {
+            if (updateSheet != null) {
+                updateSheet.dismissQuietly();
+                updateSheet = null;
+            }
             stage.setScene(Stage.Scene.WORKING);
             chime.tick();
         });
@@ -1329,6 +1397,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
     }
 
     private void openNfcSettings() {
+        backSoon = true;
         try {
             startActivity(new Intent(Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_NFC
                     : Settings.ACTION_NFC_SETTINGS));
@@ -1347,6 +1416,148 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         }
         openSheet = s;
         s.show();
+    }
+
+    // ================================================================== updates of Card Copier itself
+
+    @Override
+    public void updatesChanged() {
+        Release ready = updater.ready();
+        Updater.Doing doing = updater.doing();
+        boolean installing = doing == Updater.Doing.INSTALLING;
+        if (installing) {
+            updateBarTitle.setText("Installing version " + updater.about());
+            updateBarText.setText("Card Copier closes when it's done. Then open it again.");
+        } else if (ready != null) {
+            updateBarTitle.setText("Version " + ready.versionName + " is ready");
+            updateBarText.setText(updater.installsItself() ? "It installs itself once you leave the app."
+                    : "It only takes a few seconds.");
+        }
+        updateBarButton.setVisibility(installing ? View.GONE : View.VISIBLE);
+        Ui.reveal(updateBar, installing || ready != null);
+
+        Ui.swapText(updateStatus, updateWords());
+        updateButton.setText(ready != null ? "Update now" : "Check for updates");
+        updateButton.setEnabled(doing == Updater.Doing.NOTHING);
+        updateButton.setAlpha(doing == Updater.Doing.NOTHING ? 1f : 0.5f);
+        Ui.reveal(allowUpdatesButton, !updater.allowed());
+        List<String> notes = updater.notes();
+        updateNotes.setText("New in " + versionName() + "\n" + bullets(notes));
+        Ui.reveal(updateNotes, !notes.isEmpty());
+
+        if (updater.said() == Updater.Said.REFUSED && !refusalLogged) {
+            refusalLogged = true;
+            log(Kind.BAD, "Refused version " + updater.about() + " of Card Copier: see Updates");
+        }
+    }
+
+    private String updateWords() {
+        String version = "Version " + updater.about();
+        switch (updater.doing()) {
+            case CHECKING:
+                return "Looking for a new version…";
+            case DOWNLOADING:
+                return "Getting version " + updater.about() + "…";
+            case INSTALLING:
+                return "Installing version " + updater.about() + ". Card Copier closes when it's done. Then open it "
+                        + "again.";
+            default:
+                break;
+        }
+        switch (updater.said()) {
+            case UP_TO_DATE:
+                return "You have the newest version.";
+            case NO_CONNECTION:
+                return "Couldn't reach GitHub. Only updates need the internet: copying works without it.";
+            case UNCLEAR:
+                return "What GitHub sent couldn't be used, so nothing was installed. Try again later.";
+            case REFUSED:
+                return version + (updater.refusal() == Release.Refusal.WRONG_KEY
+                        ? " was refused: it isn't signed with Card Copier's own key."
+                        : " was refused: the file isn't what it says it is.") + " Nothing was installed.";
+            case NOT_INSTALLED:
+                return version + " didn't install: " + updater.problem() + ".";
+            default:
+                break;
+        }
+        if (updater.ready() != null) {
+            return "Version " + updater.ready().versionName + " is ready." + (updater.installsItself()
+                    ? " It installs itself once you leave the app." : "");
+        }
+        return "Card Copier looks for a new version when you open it" + (updater.installsItself()
+                ? ", and installs it once you leave." : ".") + " Copying never needs the internet.";
+    }
+
+    private static String bullets(List<String> lines) {
+        StringBuilder b = new StringBuilder();
+        for (String line : lines) {
+            b.append(b.length() == 0 ? "• " : "\n• ").append(line);
+        }
+        return b.toString();
+    }
+
+    private void updateNow() {
+        if (updater.allowed()) {
+            updater.installNow();
+        } else {
+            askToAllowUpdates(true);
+        }
+    }
+
+    /** What's new in the version that's waiting. */
+    private void showWaitingVersion() {
+        Release ready = updater.ready();
+        if (ready == null || updater.doing() != Updater.Doing.NOTHING) {
+            return;
+        }
+        updateSheet = new Sheet(this, Ui.BLUE, Stage.Badge.DOWN, "New in version " + ready.versionName,
+                ready.notes.isEmpty() ? "Small improvements." : bullets(ready.notes))
+                .button("Update now", Sheet.Style.FILLED, this::updateNow)
+                .button("Later", Sheet.Style.TONAL, null);
+        sheet(updateSheet);
+    }
+
+    /** Android's one-time OK, explained first: its own screen only says "Install unknown apps". */
+    private void askToAllowUpdates(boolean thenInstall) {
+        String after = thenInstall ? "Then the new version goes in."
+                : Build.VERSION.SDK_INT >= 31 ? "After that, new versions install themselves when you leave the app."
+                : "After that, a new version takes one tap.";
+        updateSheet = new Sheet(this, Ui.BLUE, Stage.Badge.DOWN, "Let Card Copier update itself?",
+                "Android needs your OK once. On the next screen, turn on “Allow from this source”, then come back "
+                        + "here.\n\n" + after + " Updates only come from Card Copier's own page on GitHub.")
+                .button("Turn on updates", Sheet.Style.FILLED, () -> {
+                    updater.introduced();
+                    openAllowUpdates(thenInstall);
+                })
+                .button("Not now", Sheet.Style.TONAL, () -> updater.introduced())
+                .onCancel(() -> updater.introduced());
+        sheet(updateSheet);
+    }
+
+    private void openAllowUpdates(boolean thenInstall) {
+        if (Build.VERSION.SDK_INT < 26) {
+            return; // nothing to allow (Updater.allowed)
+        }
+        updater.goingToAllow(thenInstall);
+        backSoon = true;
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            backSoon = false;
+            updater.backFromAllowing(); // this phone has no such screen
+        }
+    }
+
+    @Override
+    public void askAndroid(Intent question) {
+        backSoon = true;
+        try {
+            startActivity(question);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            backSoon = false;
+            updater.inFront(); // gives up by itself after a moment
+        }
     }
 
     // ================================================================== building the screen
@@ -1443,6 +1654,7 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         nfcPill.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(nfcPill);
         col.addView(top, wide(0));
+        col.addView(buildUpdateBar(), wide(16));
 
         // ---- the stage and the steps
         stage = new Stage(this);
@@ -1551,6 +1763,9 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         // ---- how the cards stay safe (folds open)
         col.addView(buildSafety(), wide(12));
 
+        // ---- updates of the app itself
+        col.addView(buildUpdates(), wide(12));
+
         // ---- the two main buttons, always in reach at the bottom
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -1623,6 +1838,79 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
         return lt;
     }
 
+    /** News of a new version, at the top. Only there when there is one. */
+    private View buildUpdateBar() {
+        updateBar = new LinearLayout(this);
+        updateBar.setId(R.id.update_bar);
+        updateBar.setOrientation(LinearLayout.HORIZONTAL);
+        updateBar.setGravity(Gravity.CENTER_VERTICAL);
+        updateBar.setBackground(Ui.shape(Ui.mix(Ui.SURFACE, Ui.BLUE, 0.1f), Ui.dp(this, 20),
+                Ui.mix(Ui.STROKE, Ui.BLUE, 0.4f), Ui.dpi(this, 1)));
+        updateBar.setPadding(Ui.dpi(this, 14), Ui.dpi(this, 12), Ui.dpi(this, 12), Ui.dpi(this, 12));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dpi(this, 32), Ui.dpi(this, 32));
+        ilp.rightMargin = Ui.dpi(this, 12);
+        updateBar.addView(new Sheet.BadgeIcon(this, Stage.Badge.DOWN, Ui.BLUE), ilp);
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        updateBarTitle = text("", 15, Ui.TEXT, false);
+        updateBarTitle.setTypeface(Ui.medium());
+        words.addView(updateBarTitle);
+        updateBarText = text("", 13, Ui.TEXT_2, false);
+        words.addView(updateBarText);
+        updateBar.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        updateBarButton = pillButton("Update now", Ui.BLUE, 0, Ui.BG);
+        updateBarButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        updateBarButton.setPadding(Ui.dpi(this, 14), 0, Ui.dpi(this, 14), 0);
+        updateBarButton.setMinHeight(Ui.dpi(this, 42));
+        updateBarButton.setMinimumHeight(Ui.dpi(this, 42));
+        updateBarButton.setOnClickListener(v -> updateNow());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.leftMargin = Ui.dpi(this, 10);
+        updateBar.addView(updateBarButton, blp);
+        updateBar.setOnClickListener(v -> showWaitingVersion());
+        updateBar.setVisibility(View.GONE);
+        return updateBar;
+    }
+
+    private View buildUpdates() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.panel(this));
+        int pp = Ui.dpi(this, 18);
+        card.setPadding(pp, Ui.dpi(this, 14), pp, pp);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(text("Updates", 16, Ui.TEXT, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(text("Version " + versionName(), 14, Ui.TEXT_3, false));
+        card.addView(head);
+        updateStatus = text("", 14.5f, Ui.TEXT_2, false);
+        updateStatus.setLineSpacing(0, 1.2f);
+        updateStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        card.addView(updateStatus, wide(6));
+        updateNotes = text("", 14, Ui.TEXT_3, false);
+        updateNotes.setLineSpacing(0, 1.2f);
+        updateNotes.setVisibility(View.GONE);
+        card.addView(updateNotes, wide(10));
+        updateButton = pillButton("Check for updates", Ui.SURFACE_HI, Ui.STROKE, Ui.TEXT);
+        updateButton.setOnClickListener(v -> {
+            if (updater.ready() != null) {
+                updateNow();
+            } else {
+                updater.check(true);
+            }
+        });
+        card.addView(updateButton, wide(14));
+        allowUpdatesButton = pillButton("Let it install updates…", Ui.alpha(Ui.BLUE, 0.12f), Ui.alpha(Ui.BLUE, 0.45f),
+                Ui.TEXT);
+        allowUpdatesButton.setOnClickListener(v -> askToAllowUpdates(false));
+        allowUpdatesButton.setVisibility(View.GONE);
+        card.addView(allowUpdatesButton, wide(10));
+        return card;
+    }
+
     private View buildSafety() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1657,13 +1945,15 @@ public class MainActivity extends Activity implements NfcAdapter.ReaderCallback 
                 + "• Anything it replaces is saved before the first write: Check a card → Put back.\n"
                 + "• Every copy is written like a brand-new card: wiped, advanced value, link, then all read back.\n"
                 + "• Leaving the app forgets the source, so an old playlist can't be copied by mistake.\n"
+                + "• Copying never uses the internet. Only updates do: Card Copier looks at its own page on GitHub "
+                + "for a new version, and sends nothing about your cards. An update never starts while a card is "
+                + "being used.\n"
                 + "Tip: a copy downloads for itself. Before you relink your Yoto card, put each new copy in your "
                 + "player on Wi-Fi until it has finished downloading. After a relink, copies only play what they "
                 + "already have.\n"
                 + "Tip: to compare two cards byte for byte, press Check a card, then tap one card and then the "
                 + "other.\n"
-                + "Tip: hold cards flat on the back of the phone until the chime.\n"
-                + "Card Copier " + versionName(), 14.5f, Ui.TEXT_2, false);
+                + "Tip: hold cards flat on the back of the phone until the chime.", 14.5f, Ui.TEXT_2, false);
         body.setLineSpacing(0, 1.25f);
         body.setVisibility(View.GONE);
         card.addView(body, wide(10));

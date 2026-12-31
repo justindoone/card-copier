@@ -14,7 +14,8 @@ It's a personal project and isn't made by or affiliated with Yoto.
 - It won't write over a Yoto card it didn't make, unless that card holds the same playlist and you say it's your
   copy. It saves whatever it overwrites first, so you can put it back (Check a card → Put back).
 - It never sets passwords or lock bits, so it can't lock a card for good.
-- It has no internet permission and never talks to Yoto or anything else.
+- Copying never uses the internet, and the app never talks to Yoto. The only thing it goes online for is to look for
+  a new version of itself on this page.
 
 Every copy is written as if the card were brand new. The app wipes every data page to zero, writes the "advanced
 value" (`E1 10 06 00`), writes the link, then reads the whole card back to check it.
@@ -22,28 +23,41 @@ value" (`E1 10 06 00`), writes the link, then reads the whole card back to check
 A new copy downloads its audio the first time you play it. Play it in your player on Wi-Fi before you link your
 original card to a different playlist.
 
-## Install it and keep it up to date
+## Install it
 
-Updates come from this repository's [releases](../../releases). The easiest way to get them is
-[Obtainium](https://github.com/ImranR98/Obtainium), a free app that installs and updates apps from GitHub releases.
+1. On the phone, open the [latest release](../../releases/latest), download the `CardCopier` APK, and open it. Android
+   may ask you to let your browser install apps. If an earlier version is already on the phone, it's updated in place
+   and keeps your saved cards.
+2. Open Card Copier. It asks once to be allowed to install its own updates: press **Turn on updates**, turn on
+   **Allow from this source**, and go back.
 
-1. Install Obtainium from its [releases page](https://github.com/ImranR98/Obtainium/releases) (most phones: the
-   file ending `arm64-v8a-release.apk`) or from [F-Droid](https://f-droid.org/packages/dev.imranr.obtainium.fdroid/).
-2. In Obtainium, go to **Add App**, paste this repository's address, and add it.
-3. Install Card Copier from Obtainium. If an earlier version is already on the phone, it updates in place and
-   keeps your saved cards.
-4. For updates without asking: Obtainium **Settings** → turn on **Enable background silent installs** (Android 12
-   or newer). The first update after installing by hand still asks once.
+## Updates
 
-You can also download the APK from the latest release and open it on the phone.
+Card Copier keeps itself up to date from this repository's [releases](../../releases).
+
+- It looks for a new version when you open it, at most once an hour. The **Check for updates** button at the bottom
+  looks right away. Without a connection nothing happens, and everything else works the same.
+- On Android 12 or newer, a new version installs itself once you leave the app. On older phones, or to have it right
+  away, press **Update now**.
+- It never starts installing while a card is being used, and a card tapped during an update isn't touched.
+- It only installs a download that has the size and checksum listed in the release, that Android confirms is signed
+  with the same key as the installed app, and that has a higher version code.
+- It sends nothing about the phone or the cards.
 
 ## Making a new release
 
 1. Make the change, and run the tests: `./gradlew testDebugUnitTest`.
 2. In `app/build.gradle`, raise `versionCode` by one and set a new `versionName`.
-3. Add a section for the new version at the top of `CHANGELOG.md`.
+3. Add a section for the new version at the top of `CHANGELOG.md`. The app shows it as what's new, so write it for the
+   people who use it.
 4. Push to `main`. The [Build and release](.github/workflows/release.yml) workflow tests it, builds the APK, signs
-   it, checks the signature, and publishes release `v<versionName>` with the changelog section as its notes.
+   it, checks the signature, and publishes release `v<versionName>` with the changelog section as its notes. It also
+   adds `latest.json`, which is what the app reads to find out about it. Phones pick it up the next time the app is
+   opened.
+
+If a version turns out to be bad, delete its release: phones that haven't installed it yet drop it. Android never goes
+back to a lower version, so to undo it on the other phones, publish the old code again under a higher `versionCode` and
+a new `versionName`.
 
 Signing uses two repository secrets: `CC_KEYSTORE_B64` (the keystore, base64-encoded) and `CC_KEY_PASS` (its
 password). The keystore is never committed. Every release must be signed with the same key, or phones won't

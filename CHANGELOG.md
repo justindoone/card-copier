@@ -1,5 +1,15 @@
 # Changes
 
+## 1.3 (2026-12-30)
+
+- Card Copier now keeps itself up to date. When you open it, it looks for a new version, and on Android 12 or newer
+  it installs it once you leave the app.
+- Copying still never needs the internet. It's only used to look for new versions, and nothing about your cards is
+  sent.
+- An update never starts while a card is being used, and it's only installed if it's signed with Card Copier's own
+  key.
+- There's a "Check for updates" button at the bottom of the screen.
+
 ## 1.2 (2026-12-30)
 
 - Every copy now writes the card as if it were brand new: it wipes every data page to zero, writes the advanced

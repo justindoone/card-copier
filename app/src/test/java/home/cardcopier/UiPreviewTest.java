@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
@@ -60,6 +61,14 @@ public class UiPreviewTest {
         // The test playlists, named as someone would name them in the app.
         RuntimeEnvironment.getApplication().getSharedPreferences("cardcopier", android.content.Context.MODE_PRIVATE)
                 .edit().putString("name.Fl8te", "Flute").putString("name.Kz0oo", "Kazoo").commit();
+        // Updates are allowed, and there's no connection, unless a test says otherwise.
+        shadowOf(RuntimeEnvironment.getApplication().getPackageManager()).setCanRequestPackageInstalls(true);
+        Updater.instance = new Updater(RuntimeEnvironment.getApplication(), "http://127.0.0.1:1/releases");
+    }
+
+    @After
+    public void tearDown() {
+        Updater.instance = null;
     }
 
     @Test
@@ -173,35 +182,73 @@ public class UiPreviewTest {
         c.pause().stop().destroy();
     }
 
+    @Test
+    public void updates() throws Exception {
+        nfc(true);
+        android.app.Application app = RuntimeEnvironment.getApplication();
+        UpdaterTest.installed(4);
+        shadowOf(app.getPackageManager()).setCanRequestPackageInstalls(false);
+        UpdaterTest.FakeGitHub github = new UpdaterTest.FakeGitHub();
+        Updater.instance = new Updater(app, github.releases());
+        github.publish(4, "1.3", new byte[]{1});
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = c.get();
+        idle(1800);
+        shot(a, "20-updates-first-open");
+        click(sheet().getWindow().getDecorView(), "Not now");
+        idle(600);
+        whole(a, "21-updates-panel-not-allowed");
+
+        shadowOf(app.getPackageManager()).setCanRequestPackageInstalls(true);
+        UpdaterTest.publish(github, 5, "1.4", UpdaterTest.app(UpdaterTest.APP, 5, UpdaterTest.OUR_KEY));
+        Updater.instance.check(true);
+        UpdaterTest.settle(Updater.instance);
+        idle(900);
+        shot(a, "22-new-version-ready");
+        whole(a, "22b-new-version-whole-page");
+        a.findViewById(R.id.update_bar).performClick();
+        idle(700);
+        shot(a, "23-sheet-whats-new");
+        click(sheet().getWindow().getDecorView(), "Update now");
+        idle(700);
+        shot(a, "24-installing");
+        FakeTag blank = FakeTag.ev1Small(2);
+        a.tap(blank);
+        idle(700);
+        shot(a, "25-card-tapped-while-updating");
+        c.pause().stop().destroy();
+        github.stop();
+    }
+
     // ------------------------------------------------------------------ helpers
 
-    private static void nfc(boolean on) {
+    static void nfc(boolean on) {
         NfcAdapter adapter = NfcAdapter.getDefaultAdapter(RuntimeEnvironment.getApplication());
         assertNotNull(adapter);
         ShadowNfcAdapter s = Shadow.extract(adapter);
         s.setEnabled(on);
     }
 
-    private static void idle(long ms) {
+    static void idle(long ms) {
         // small steps, so animation frames are drawn as time passes
         for (long t = 0; t < ms; t += 16) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16));
         }
     }
 
-    private static Dialog sheet() {
+    static Dialog sheet() {
         Dialog d = ShadowDialog.getLatestDialog();
         assertNotNull("no sheet open", d);
         return d;
     }
 
-    private static void click(View root, String label) {
+    static void click(View root, String label) {
         View v = find(root, label);
         assertNotNull("no button \"" + label + "\"", v);
         v.performClick();
     }
 
-    private static View find(View v, String label) {
+    static View find(View v, String label) {
         if (v instanceof TextView && label.contentEquals(((TextView) v).getText()) && v.isShown()) {
             return v;
         }
@@ -218,7 +265,7 @@ public class UiPreviewTest {
     }
 
     /** The phone screen as it would look, with an open sheet on top. */
-    private static void shot(MainActivity a, String name) throws IOException {
+    static void shot(MainActivity a, String name) throws IOException {
         View root = a.getWindow().getDecorView();
         Bitmap b = Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
@@ -241,7 +288,7 @@ public class UiPreviewTest {
     }
 
     /** Everything in the scrolling column, top to bottom (more than fits on the screen). */
-    private static void whole(MainActivity a, String name) throws IOException {
+    static void whole(MainActivity a, String name) throws IOException {
         ScrollView s = findScroll(a.getWindow().getDecorView());
         assertNotNull(s);
         View col = s.getChildAt(0);

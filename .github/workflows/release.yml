@@ -1,7 +1,8 @@
 name: Build and release
 
 # Every push to main is built and tested. When app/build.gradle has a versionName that has no release yet,
-# the APK is signed with Card Copier's key and published as release v<versionName>. Obtainium picks it up from there.
+# the APK is signed with Card Copier's key and published as release v<versionName>, together with latest.json.
+# The app looks at that by itself and installs the new version (Updater.java).
 on:
   push:
     branches: [main]
@@ -82,7 +83,11 @@ jobs:
           "$tools/apksigner" verify --print-certs "$apk" > certs.txt
           cat certs.txt
           grep -qi "SHA-256 digest: $CERT_SHA256" certs.txt || { echo "::error::Signed with the wrong key"; exit 1; }
-          echo "APK=$apk" >> "$GITHUB_ENV"
+          # What the finished APK says it is, not what the build file was meant to say.
+          code=$("$tools/aapt2" dump badging "$apk" | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
+          named=$("$tools/aapt2" dump badging "$apk" | sed -n "s/^package: .*versionName='\([0-9.]*\)'.*/\1/p")
+          test "$named" = "$VERSION" || { echo "::error::The APK says it's version $named"; exit 1; }
+          { echo "APK=$apk"; echo "CODE=$code"; } >> "$GITHUB_ENV"
 
       - name: Publish the release
         if: steps.version.outputs.new == 'true' && steps.signing.outputs.ready == 'true'
@@ -90,7 +95,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.name }}
         run: |
-          # The notes are this version's section of CHANGELOG.md.
-          awk -v h="## $VERSION" 'index($0, h) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "Card Copier $VERSION" > notes.md
-          gh release create "v$VERSION" "$APK" --target "$GITHUB_SHA" --title "Card Copier $VERSION" --notes-file notes.md
+          # Releases before 1.3 have no latest.json.
+          assets=$(gh release view --json assets --jq '.assets[].name')
+          if grep -qx latest.json <<< "$assets"; then
+            gh release download --pattern latest.json --output previous.json
+          fi
+          python3 .github/describe_release.py "$APK" "$CODE" "$VERSION" CHANGELOG.md previous.json
+          cat latest.json
+          gh release create "v$VERSION" "$APK" latest.json --target "$GITHUB_SHA" --title "Card Copier $VERSION" --notes-file notes.md
+
+      - name: Check that phones can see it
+        if: steps.version.outputs.new == 'true' && steps.signing.outputs.ready == 'true'
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download"
+          for try in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsSL "$url/latest.json" -o seen.json && cmp seen.json latest.json \
+                && curl -fsSL "$url/$APK" -o seen.apk && cmp seen.apk "$APK"; then
+              echo "Phones will find version ${{ steps.version.outputs.name }}."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The release is published, but $url doesn't show it yet"
+          exit 1

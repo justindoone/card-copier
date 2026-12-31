@@ -145,6 +145,10 @@ final class Sheet {
         return this;
     }
 
+    boolean isOpen() {
+        return dialog.isShowing() && !closing;
+    }
+
     void show() {
         dialog.show();
         if (!Ui.animationsOn()) {
@@ -189,8 +193,8 @@ final class Sheet {
                 .withEndAction(finish).start();
     }
 
-    /** The round icon at the top of a sheet. */
-    private static final class BadgeIcon extends View {
+    /** The round icon at the top of a sheet, and next to the news of a new version. */
+    static final class BadgeIcon extends View {
         private final Stage.Badge badge;
         private final int color;
         private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
